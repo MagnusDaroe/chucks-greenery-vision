@@ -1,0 +1,10 @@
+[Unit]
+Description=Chuck's Greenery vision: a training round every evening
+
+[Timer]
+# after the lamp goes off (18:00), so the day's photos are complete; runs overnight
+OnCalendar=*-*-* 19:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+# Big or machine-specific: never in git
+venv/
+__pycache__/
+*.pyc
+dataset/*
+!dataset/.gitkeep
+rounds/*
+!rounds/.gitkeep
+models/*
+!models/.gitkeep
+*.pt
+*.onnx
+*.jpg
+runs/

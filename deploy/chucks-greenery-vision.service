@@ -1,0 +1,17 @@
+# One training round. Installed as a *user* unit by deploy/setup.sh (no root needed).
+# Logs: journalctl --user -u chucks-greenery-vision
+[Unit]
+Description=Chuck's Greenery vision: one training round
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+Environment=YOLO_OFFLINE=1
+ExecStart=@REPO@/venv/bin/python @REPO@/src/vision.py round
+TimeoutStartSec=infinity
+# Never take the server down: training is stopped instead (the server froze once without this).
+MemoryMax=4500M
+MemorySwapMax=0
+CPUQuota=600%
+Nice=19
+IOSchedulingClass=idle

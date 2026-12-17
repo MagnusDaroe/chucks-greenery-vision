@@ -1,0 +1,51 @@
+# chucks-greenery-vision: one training round = collect → import → auto-label → train → score → promote.
+# Paths are relative to the repo unless absolute; ~ is expanded.
+
+classes = ["fruit", "leaf"]          # order = class id in the label files (0 = fruit, 1 = leaf)
+
+[archive]
+images = "~/chucks-greenery/data/archive/images"   # the server's photo archive (day folders)
+
+[collect]
+per_day = 4                # photos taken into the dataset per day, spread over the day
+min_brightness = 20        # skip black photos (lamp off); 0-255 mean of a small greyscale copy
+
+[teacher]
+initial = "models/medium_opensource.pt"   # used until a student beats it
+conf = 0.5                 # automatic labels: keep detections at least this confident
+imgsz = 640
+
+[filter]                   # timelapse check: keep a detection only if a neighbouring frame agrees
+window_minutes = 90        # look for neighbour frames within this time
+max_neighbours = 2
+min_iou = 0.3              # box overlap that counts as "the same leaf"
+conf_alone = 0.6           # no neighbour frames available: keep detections at least this confident
+
+[student]
+base = "models/small_own24.pt"   # every student starts from this (not from the last student)
+epochs = 20
+batch = 2                  # 2 fits in ~3.1 GB on the server; medium does not fit at all
+imgsz = 640
+patience = 8
+val_fraction = 0.1
+# fine-tuning an already trained model: Ultralytics' default start (warmup with a high
+# bias learning rate) wrecked it in a test (score 0.47 -> 0.002); these keep it intact.
+optimizer = "AdamW"
+lr0 = 0.0002
+lrf = 0.5
+warmup_epochs = 0
+warmup_bias_lr = 0.0
+
+[replay]                   # optional: part of the big open-source dataset, mixed into every round
+dir = "dataset/replay"     # YOLO export with images/ and labels/ (or train/valid/test subfolders)
+count = 300
+
+[promote]
+margin = 0.005             # student must beat the teacher's test score (seg mAP50-95) by this much
+
+[correct]
+count = 5                  # photos per round packed for correction in Roboflow
+label_conf = 0.35          # pre-annotation threshold for those photos
+
+[keep]
+rounds_with_weights = 3    # older rounds keep their report but lose their model files (disk is tight)

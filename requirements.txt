@@ -1,0 +1,5 @@
+# Install CPU-only PyTorch first (much smaller than the CUDA build):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+ultralytics
+onnx
+onnxruntime
