@@ -1,0 +1,10 @@
+[Unit]
+Description=Chuck's Greenery vision: count leaves on new photos every hour
+
+[Timer]
+# 20 past: just after the server's pull (every 15 min) has fetched the hour's photo
+OnCalendar=*:20
+Persistent=true
+
+[Install]
+WantedBy=timers.target

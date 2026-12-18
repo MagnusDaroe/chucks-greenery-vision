@@ -55,3 +55,7 @@ label_conf = 0.35          # pre-annotation threshold for those photos
 
 [keep]
 rounds_with_weights = 3    # older rounds keep their report but lose their model files (disk is tight)
+
+[count]                    # leaf/fruit counts for the website (results/counts.csv), by the current teacher
+conf = 0.5                 # a detection counts if at least this confident
+imgsz = 640

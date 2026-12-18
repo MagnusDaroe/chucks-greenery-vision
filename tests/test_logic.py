@@ -146,5 +146,44 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(s["teacher"]["initial"].endswith(".pt"))
 
 
+class CountTests(unittest.TestCase):
+    def test_parse_photo(self):
+        from greenery_vision.count import parse_photo
+        m = parse_photo(Path("cam1_timelapse_2026-12-14T07-00-01.jpg"))
+        self.assertEqual((m["camera"], m["kind"], m["taken"].hour), ("cam1", "timelapse", 7))
+        self.assertEqual(parse_photo(Path("cam1_before_watering_2026-12-14T07-00-01.jpg"))["kind"], "before_watering")
+        self.assertIsNone(parse_photo(Path("weird.jpg")))
+        self.assertIsNone(parse_photo(Path("cam1_x_notatime.jpg")))
+
+    def test_counts_round_trip_sorted_by_time(self):
+        from greenery_vision.count import read_counts, write_counts
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "results" / "counts.csv"
+            rows = {"b": {"photo": "b", "taken": "2026-12-15T07:00:00", "leaves": 90, "model": "m"},
+                    "a": {"photo": "a", "taken": "2026-12-14T07:00:00", "leaves": "", "model": "m"}}
+            write_counts(path, rows)
+            back = read_counts(path)
+            self.assertEqual(list(back), ["a", "b"])
+            self.assertEqual((back["a"]["leaves"], back["b"]["leaves"]), ("", "90"))
+            self.assertFalse(path.with_suffix(".tmp").exists())
+
+    def test_lock_skips_when_busy(self):
+        import subprocess
+        from greenery_vision.count import vision_lock
+        src = Path(__file__).resolve().parent.parent / "src"
+        with tempfile.TemporaryDirectory() as tmp:
+            s = settings(Path(tmp))
+            code = ("import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path;"
+                    "from greenery_vision.config import load_settings; from greenery_vision.count import vision_lock;"
+                    "s = load_settings(Path(sys.argv[2]) / 'config.toml', Path(sys.argv[2]));"
+                    "print(vision_lock(s, wait=False).__enter__())")
+            other = [sys.executable, "-c", code, str(src), tmp]
+            with vision_lock(s, wait=False) as got:
+                self.assertTrue(got)
+                busy = subprocess.run(other, capture_output=True, text=True).stdout.strip()
+            free = subprocess.run(other, capture_output=True, text=True).stdout.strip()
+            self.assertEqual((busy, free), ("False", "True"))
+
+
 if __name__ == "__main__":
     unittest.main()

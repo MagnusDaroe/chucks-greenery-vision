@@ -1,0 +1,16 @@
+# Count leaves and fruit on new photos for the website. Installed as a *user* unit by deploy/setup.sh.
+# Logs: journalctl --user -u chucks-greenery-vision-count
+[Unit]
+Description=Chuck's Greenery vision: count leaves on new photos
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+Environment=YOLO_OFFLINE=1
+ExecStart=@REPO@/venv/bin/python @REPO@/src/vision.py count
+TimeoutStartSec=infinity
+MemoryMax=4500M
+MemorySwapMax=0
+CPUQuota=600%
+Nice=19
+IOSchedulingClass=idle

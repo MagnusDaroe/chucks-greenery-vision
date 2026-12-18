@@ -1,6 +1,7 @@
 """One training round, and the small commands around it.
 
     python3 src/vision.py round                 collect → auto-label → train → score → promote → pack
+    python3 src/vision.py count [--recount]     count leaves/fruit on every archived photo (results/counts.csv)
     python3 src/vision.py collect               just copy new photos from the archive
     python3 src/vision.py import EXPORT_DIR     Roboflow YOLO export → human labels
     python3 src/vision.py import EXPORT_DIR --test    → the fixed test set (never trained on)
@@ -152,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", type=Path)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("round"); sub.add_parser("collect"); sub.add_parser("status")
+    cnt = sub.add_parser("count", help="count leaves/fruit with the current teacher")
+    cnt.add_argument("--recount", action="store_true", help="count every photo again")
     imp = sub.add_parser("import"); imp.add_argument("export", type=Path)
     imp.add_argument("--test", action="store_true", help="import as the fixed test set")
     args = p.parse_args(argv)
@@ -159,8 +162,16 @@ def main(argv: list[str] | None = None) -> int:
     for noisy in ("ultralytics",):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     s = load_settings(args.config)
+    from greenery_vision.count import count, vision_lock
     if args.cmd == "round":
-        print(json.dumps(run_round(s), indent=1))
+        with vision_lock(s, wait=True):          # waits for a count that is still running
+            print(json.dumps(run_round(s), indent=1))
+    elif args.cmd == "count":
+        with vision_lock(s, wait=False) as got:
+            if not got:
+                log.info("a round or count is running: skipping this count")
+                return 0
+            print(json.dumps(count(s, recount=args.recount)))
     elif args.cmd == "collect":
         dataset.collect(s)
     elif args.cmd == "import":
