@@ -15,7 +15,7 @@ src/vision.py         round | collect | import EXPORT [--test] | status
 src/greenery_vision/  dataset (collect, Roboflow import), teacher (auto-labels + timelapse check),
                       training (round data, student, test scores), loop (one round)
 src/pre_annotate.py   label photos with a model, as a Roboflow upload (images/ labels/ data.yaml)
-deploy/               setup.sh + user systemd service/timer (nightly round, 4.5 GB memory cap)
+deploy/               setup.sh, update.sh + user systemd units (round 19:00, count :20, git update :40; 4.5 GB memory cap)
 tests/                python3 -m unittest discover tests   (no model needed)
 dataset/              (not in git) images, human + automatic labels, fixed test set, manifest
 models/               (not in git) base models, current best (teacher)
@@ -46,7 +46,7 @@ rounds/NNN/           (not in git) one folder per training round: model, scores,
 ## Setup (server)
 
 ```bash
-bash deploy/setup.sh       # venv, packages, user systemd units, nightly timer at 19:00
+bash deploy/setup.sh       # venv, packages, user systemd units, timers (round 19:00, count hourly, update hourly)
 # models: put the first teacher and the student base where config.toml points (models/)
 systemctl --user start --no-block chucks-greenery-vision     # a round right now
 journalctl --user -u chucks-greenery-vision -f               # follow it
@@ -55,3 +55,11 @@ python3 src/vision.py status                                 # dataset, teacher,
 
 The test set: annotate 5-8 photos completely in Roboflow, export (YOLO segmentation), then
 `python3 src/vision.py import <export> --test`. Those photos are then never trained on.
+
+## Updates
+
+The server is a git clone. Every hour (at :40) `deploy/update.sh` fetches from GitHub and
+fast-forwards, but never during a round or a count, never over local edits, and it rolls
+back if the tests fail. Changes in `deploy/` reinstall the systemd units. So: push, and the
+server runs it within the hour. By hand: `systemctl --user start chucks-greenery-vision-update`,
+log: `journalctl --user -u chucks-greenery-vision-update`.

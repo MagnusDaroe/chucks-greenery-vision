@@ -1,11 +1,31 @@
 #!/usr/bin/env bash
 # Set up chucks-greenery-vision on this machine, as the normal user (no sudo):
-#   bash deploy/setup.sh            venv + packages + user systemd units + nightly timer
-#   bash deploy/setup.sh --no-timer same, but don't enable the nightly timer
+#   bash deploy/setup.sh               venv + packages + user systemd units + timers
+#   bash deploy/setup.sh --no-timer    same, but don't enable the nightly training round
+#   bash deploy/setup.sh --units-only  only reinstall the systemd units (used by update.sh)
+# Timers: training round 19:00, leaf count hourly at :20, git update hourly at :40.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 say() { echo "[setup.sh] $*"; }
+MODE="${1:-}"
+
+install_units() {
+    local units="$HOME/.config/systemd/user" f
+    mkdir -p "$units"
+    for f in deploy/chucks-greenery-vision*.service deploy/chucks-greenery-vision*.timer; do
+        sed "s|@REPO@|$REPO|g" "$f" > "$units/$(basename "$f")"
+    done
+    systemctl --user daemon-reload
+    # count + update always run; the round timer stays as it was unless this is a full setup
+    systemctl --user enable --now chucks-greenery-vision-count.timer chucks-greenery-vision-update.timer >/dev/null
+    say "units installed for $REPO"
+}
+
+if [ "$MODE" = "--units-only" ]; then
+    install_units
+    exit 0
+fi
 
 if [ ! -x venv/bin/python ]; then
     if python3 -m venv venv 2>/dev/null; then :; else
@@ -35,16 +55,11 @@ venv/bin/python -m unittest discover tests >/dev/null 2>&1 && say "tests OK" || 
 
 loginctl enable-linger "$USER" 2>/dev/null && say "linger on: user services keep running after logout" \
     || say "WARNING: could not enable linger (run: sudo loginctl enable-linger $USER)"
-UNITS="$HOME/.config/systemd/user"; mkdir -p "$UNITS"
-for f in deploy/chucks-greenery-vision*.service deploy/chucks-greenery-vision*.timer; do
-    sed "s|@REPO@|$REPO|g" "$f" > "$UNITS/$(basename "$f")"
-done
-systemctl --user daemon-reload
-if [ "${1:-}" != "--no-timer" ]; then
-    systemctl --user enable --now chucks-greenery-vision.timer chucks-greenery-vision-count.timer >/dev/null
-    say "nightly timer on: $(systemctl --user list-timers chucks-greenery-vision.timer --no-legend | awk '{print $1, $2, $3}')"
-    say "leaf count timer on (hourly): $(systemctl --user list-timers chucks-greenery-vision-count.timer --no-legend | awk '{print $1, $2, $3}')"
+install_units
+if [ "$MODE" != "--no-timer" ]; then
+    systemctl --user enable --now chucks-greenery-vision.timer >/dev/null
 fi
+systemctl --user list-timers 'chucks-greenery-vision*' --no-legend | awk '{print "[setup.sh] next: " $1, $2, $3, $NF}'
 [ $missing = 0 ] || say "put the missing model file(s) in place before the first round"
 say "start a round now:  systemctl --user start --no-block chucks-greenery-vision"
 say "follow it:          journalctl --user -u chucks-greenery-vision -f"

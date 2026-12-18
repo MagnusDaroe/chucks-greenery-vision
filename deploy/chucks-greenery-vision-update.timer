@@ -1,0 +1,11 @@
+[Unit]
+Description=Chuck's Greenery vision: check GitHub for updates every hour
+
+[Timer]
+# 40 past: clear of the hourly count (20 past); skipped while a round runs
+OnCalendar=*:40
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

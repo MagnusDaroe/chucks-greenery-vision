@@ -1,0 +1,10 @@
+# Pull new code from GitHub. Installed as a *user* unit by deploy/setup.sh.
+# Logs: journalctl --user -u chucks-greenery-vision-update
+[Unit]
+Description=Chuck's Greenery vision: pull updates from git
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/bash @REPO@/deploy/update.sh
+Nice=10
