@@ -80,7 +80,9 @@ def run_round(s: Settings) -> dict:
         student_score = TR.score(s, best, rd, "eval_student")
         report["teacher_score"], report["student_score"] = info["score"], student_score
         margin = float(s["promote"].get("margin", 0.005))
-        promoted = student_score["seg_map50_95"] > info["score"]["seg_map50_95"] + margin
+        metric = s["promote"].get("metric", "seg_map50")
+        report["metric"] = metric
+        promoted = student_score[metric] > info["score"][metric] + margin
         report["promoted"] = promoted
         if promoted:
             shutil.copy2(s.teacher, s.models / "teacher_prev.pt")
@@ -112,8 +114,10 @@ def export_onnx(s: Settings) -> None:
 def append_history(s: Settings, r: dict) -> None:
     row = {"round": r["round"], "started": r["started"], "photos": r["dataset"]["images"],
            "human": r["dataset"]["human"], "auto": r["dataset"]["auto"], "test": r["dataset"]["test"],
-           "teacher_map": r.get("teacher_score", {}).get("seg_map50_95", ""),
-           "student_map": r.get("student_score", {}).get("seg_map50_95", ""),
+           "teacher_map50": r.get("teacher_score", {}).get("seg_map50", ""),
+           "student_map50": r.get("student_score", {}).get("seg_map50", ""),
+           "teacher_map50_95": r.get("teacher_score", {}).get("seg_map50_95", ""),
+           "student_map50_95": r.get("student_score", {}).get("seg_map50_95", ""),
            "promoted": r["promoted"], "minutes": r["minutes_total"]}
     path = s.rounds / "history.csv"
     new = not path.exists()

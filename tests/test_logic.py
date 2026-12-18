@@ -120,6 +120,8 @@ class DatasetTests(unittest.TestCase):
         write_labels(self.s.auto_labels / f"{stem}.txt", [Det(1, SQUARE)])
         train, val = training.training_items(self.s, seed=1)
         self.assertNotIn(stem, {i.stem for i, _ in train + val})
+        dataset.import_export(self.s, self.make_export([("train", stem)], "again"))   # re-import as training
+        self.assertFalse((self.s.human_labels / f"{stem}.txt").exists())
 
     def test_training_items_prefer_human(self):
         for h in range(6, 14):

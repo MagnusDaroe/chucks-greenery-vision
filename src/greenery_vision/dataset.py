@@ -115,8 +115,12 @@ def import_export(s: Settings, export: Path, as_test: bool = False) -> int:
     lbl_dir = s.test_dir / "labels" if as_test else s.human_labels
     img_dir.mkdir(parents=True, exist_ok=True)
     count, index = 0, []
+    protected = set() if as_test else test_stems(s)
     for img, lbl in _export_pairs(export):
         stem = original_stem(img.stem)
+        if stem in protected:
+            log.warning("skipping %s: it's in the test set, so it can't be training data", stem)
+            continue
         dets = [Det(remap[d.cls], d.poly) for d in read_labels(lbl)]
         original = next(archive.glob(f"*/{stem}.jpg"), None) if archive.is_dir() else None
         target = img_dir / f"{stem}.jpg"

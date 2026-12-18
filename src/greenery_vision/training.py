@@ -78,7 +78,8 @@ def train_student(s: Settings, data_yaml: Path, round_dir: Path) -> Path:
                 optimizer=st.get("optimizer", "AdamW"), lr0=float(st.get("lr0", 0.0002)),
                 lrf=float(st.get("lrf", 0.5)), warmup_epochs=float(st.get("warmup_epochs", 0)),
                 warmup_bias_lr=float(st.get("warmup_bias_lr", 0.0)))
-    return round_dir / "train" / "weights" / "best.pt"
+    use = st.get("use", "last")
+    return round_dir / "train" / "weights" / f"{'best' if use == 'best' else 'last'}.pt"
 
 
 def test_hash(s: Settings) -> str | None:
