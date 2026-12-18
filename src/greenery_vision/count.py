@@ -1,8 +1,13 @@
 """Count leaves and fruit on every archived photo with the current teacher model.
 
-The result is results/counts.csv, one row per photo, read by the website. Each row
-records the model that counted it: when a better model is promoted, every photo is
-counted again, so the whole history always comes from the best model so far.
+The results, read by the website:
+  results/counts.csv              one row per photo: leaves, fruit, leaf area, which model
+  results/outlines/<day>/<photo>.txt   the outlines themselves (YOLO polygon format, so they
+                                  can also be uploaded to Roboflow as pre-annotations)
+  results/calibration.json        how the model's counts compare with the hand-labelled
+                                  test set: turns "leaves counted" into "leaves estimated"
+Each row records the model that counted it: when a better model is promoted, every photo
+is counted again, so the whole history always comes from the best model so far.
 
 Needs ultralytics (imported only when used, so the tests run without it).
 """
@@ -12,6 +17,7 @@ from __future__ import annotations
 import csv
 import fcntl
 import hashlib
+import json
 import logging
 import os
 from contextlib import contextmanager
@@ -19,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 from greenery_vision.config import Settings
-from greenery_vision.labels import camera_of
+from greenery_vision.labels import Det, camera_of, read_labels, write_labels
 
 log = logging.getLogger("count")
 
@@ -29,6 +35,15 @@ AREA_W, AREA_H = 432, 518      # leaf area is measured on a small canvas: plenty
 
 def counts_path(s: Settings) -> Path:
     return s.root / "results" / "counts.csv"
+
+
+def outline_path(s: Settings, photo_key: str) -> Path:
+    """'2026-12-14/cam1_x.jpg' → results/outlines/2026-12-14/cam1_x.txt"""
+    return s.root / "results" / "outlines" / Path(photo_key).with_suffix(".txt")
+
+
+def calibration_path(s: Settings) -> Path:
+    return s.root / "results" / "calibration.json"
 
 
 @contextmanager
@@ -83,20 +98,66 @@ def write_counts(path: Path, rows: dict[str, dict]) -> None:
     os.replace(tmp, path)             # the website never sees a half-written file
 
 
-def measure(model, image: Path, conf: float, imgsz: int, classes: list[str]) -> dict:
+def measure(model, image: Path, conf: float, imgsz: int, classes: list[str]) -> tuple[dict, list[Det]]:
+    """Counts + leaf area for one photo, and the outlines (simplified, normalised 0-1)."""
     import cv2
     import numpy as np
     r = model.predict(str(image), imgsz=imgsz, conf=conf, device="cpu", verbose=False)[0]
     leaf, fruit = classes.index("leaf"), classes.index("fruit")
     cls = r.boxes.cls.int().tolist() if r.boxes is not None else []
     canvas = np.zeros((AREA_H, AREA_W), np.uint8)
+    dets = []
     if r.masks is not None:
-        for poly, c in zip(r.masks.xyn, cls):
-            if c == leaf and len(poly) >= 3:
-                pts = (poly * [AREA_W, AREA_H]).astype(np.int32).reshape(-1, 1, 2)
+        h, w = r.orig_shape
+        for poly, c in zip(r.masks.xy, cls):
+            if len(poly) < 3:
+                continue
+            simple = cv2.approxPolyDP(poly.astype(np.float32).reshape(-1, 1, 2), 2.0, True).reshape(-1, 2)
+            if len(simple) >= 3:
+                dets.append(Det(c, [(float(x) / w, float(y) / h) for x, y in simple]))
+            if c == leaf:
+                pts = (poly / [w, h] * [AREA_W, AREA_H]).astype(np.int32).reshape(-1, 1, 2)
                 cv2.fillPoly(canvas, [pts], 1)        # union: overlapping leaves count once
-    return {"leaves": cls.count(leaf), "fruit": cls.count(fruit),
-            "leaf_area_pct": f"{100 * canvas.mean():.2f}"}
+    return ({"leaves": cls.count(leaf), "fruit": cls.count(fruit),
+             "leaf_area_pct": f"{100 * canvas.mean():.2f}"}, dets)
+
+
+def calibrate(s: Settings, model, current: str, conf: float, imgsz: int) -> dict | None:
+    """Compare the model's counts with the hand-labelled test set.
+
+    factor = real leaves / counted leaves, summed over the test photos. It corrects both
+    missed leaves (factor > 1) and false detections (factor < 1). low/high = the lowest and
+    highest factor of a single test photo: the spread you can expect on one photo.
+    """
+    images = sorted((s.test_dir / "images").glob("*.jpg"))
+    if not images:
+        return None
+    rows = []
+    for img in images:
+        counted, _ = measure(model, img, conf, imgsz, s.classes)
+        real = read_labels(s.test_dir / "labels" / f"{img.stem}.txt")
+        rows.append({"photo": img.stem,
+                     "leaves_counted": counted["leaves"], "fruit_counted": counted["fruit"],
+                     "leaves_real": sum(d.cls == s.classes.index("leaf") for d in real),
+                     "fruit_real": sum(d.cls == s.classes.index("fruit") for d in real)})
+    result = {"model": current, "conf": conf, "photos": len(rows), "per_photo": rows}
+    for kind in ("leaves", "fruit"):
+        counted = sum(r[f"{kind}_counted"] for r in rows)
+        real = sum(r[f"{kind}_real"] for r in rows)
+        ratios = [r[f"{kind}_real"] / r[f"{kind}_counted"] for r in rows if r[f"{kind}_counted"]]
+        result[kind] = {"counted": counted, "real": real,
+                        "factor": round(real / counted, 3) if counted else None,
+                        "low": round(min(ratios), 3) if ratios else None,
+                        "high": round(max(ratios), 3) if ratios else None,
+                        "reliable": real >= 50}        # 9 fruit in the test set: too few to correct with
+    path = calibration_path(s)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(result, indent=1))
+    os.replace(tmp, path)
+    log.info("calibration on %d test photos: leaves x%s (%s-%s)", len(rows),
+             result["leaves"]["factor"], result["leaves"]["low"], result["leaves"]["high"])
+    return result
 
 
 def count(s: Settings, recount: bool = False) -> dict:
@@ -117,15 +178,25 @@ def count(s: Settings, recount: bool = False) -> dict:
         if rows:
             log.info("new model %s: counting all %d photos again", current, len(rows))
         rows = {}
+        calibration_path(s).unlink(missing_ok=True)
     photos = {f"{p.parent.name}/{p.name}": p for p in sorted(archive.glob("*/*.jpg"))}
     rows = {k: v for k, v in rows.items() if k in photos}      # photos deleted from the archive
-    todo = [k for k in photos if k not in rows]
-    if not todo:
+    todo = [k for k in photos if k not in rows
+            or (rows[k]["leaves"] != "" and not outline_path(s, k).exists())]   # counted before outlines were kept
+    cal = calibration_path(s)
+    stale_cal = (s.test_dir / "images").is_dir() and (
+        not cal.exists() or json.loads(cal.read_text()).get("model") != current)
+    if not todo and not stale_cal:
         log.info("nothing new to count (model %s, %d photos)", current, len(rows))
         return {"model": current, "counted": 0, "total": len(rows)}
 
     from ultralytics import YOLO
     model = YOLO(str(s.teacher))
+    classes = s.root / "results" / "outlines" / "classes.json"     # class id → name, for the website
+    classes.parent.mkdir(parents=True, exist_ok=True)
+    classes.write_text(json.dumps(s.classes))
+    if stale_cal:
+        calibrate(s, model, current, conf, imgsz)
     now = datetime.now().isoformat(timespec="seconds")
     for i, key in enumerate(todo, 1):
         meta = parse_photo(photos[key])
@@ -136,7 +207,9 @@ def count(s: Settings, recount: bool = False) -> dict:
         if is_dark(photos[key], min_b):
             row.update(leaves="", fruit="", leaf_area_pct="")      # lamp off: nothing to count
         else:
-            row.update(measure(model, photos[key], conf, imgsz, s.classes))
+            counted, dets = measure(model, photos[key], conf, imgsz, s.classes)
+            row.update(counted)
+            write_labels(outline_path(s, key), dets)
         rows[key] = row
         if i % 25 == 0:                     # the website sees progress during a long recount
             write_counts(out, rows)

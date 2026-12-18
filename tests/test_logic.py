@@ -185,5 +185,59 @@ class CountTests(unittest.TestCase):
             self.assertEqual((busy, free), ("False", "True"))
 
 
+try:
+    import cv2  # noqa: F401
+    import numpy as np
+except ImportError:          # the system python on a laptop; the server's venv has both
+    np = None
+
+
+class _FakeResult:
+    """What ultralytics returns, reduced to what count.measure reads."""
+    def __init__(self, classes):
+        square = np.array([[100, 100], [300, 100], [300, 300], [100, 300]], dtype=np.float32)
+        self.orig_shape = (1000, 1000)
+        self.boxes = type("B", (), {"cls": _Tensor(classes)})()
+        self.masks = type("M", (), {"xy": [square + 10 * i for i in range(len(classes))]})()
+
+
+class _Tensor(list):
+    def int(self):
+        return self
+
+    def tolist(self):
+        return list(self)
+
+
+class _FakeModel:
+    def __init__(self, per_image):
+        self.per_image = per_image
+
+    def predict(self, path, **kw):
+        return [_FakeResult(self.per_image[Path(path).stem])]
+
+
+@unittest.skipIf(np is None, "needs numpy + opencv (in the venv)")
+class CalibrationTests(unittest.TestCase):
+    def test_factor_and_spread(self):
+        from greenery_vision.count import calibrate, measure
+        with tempfile.TemporaryDirectory() as tmp:
+            s = settings(Path(tmp))
+            (s.test_dir / "images").mkdir(parents=True)
+            real = {"a": [1] * 12 + [0], "b": [1] * 9}         # hand labels: leaves (1) and fruit (0)
+            counted = {"a": [1] * 8 + [0], "b": [1] * 6}         # the model finds fewer
+            for stem, classes in real.items():
+                (s.test_dir / "images" / f"{stem}.jpg").write_bytes(b"x")
+                write_labels(s.test_dir / "labels" / f"{stem}.txt", [Det(c, SQUARE) for c in classes])
+            r = calibrate(s, _FakeModel(counted), "m-1", 0.5, 640)
+            self.assertEqual((r["leaves"]["counted"], r["leaves"]["real"]), (14, 21))
+            self.assertEqual((r["leaves"]["factor"], r["leaves"]["low"], r["leaves"]["high"]), (1.5, 1.5, 1.5))
+            self.assertFalse(r["fruit"]["reliable"])
+            self.assertTrue((Path(tmp) / "results" / "calibration.json").exists())
+            numbers, dets = measure(_FakeModel(counted), s.test_dir / "images" / "a.jpg", 0.5, 640, s.classes)
+            self.assertEqual((numbers["leaves"], numbers["fruit"], len(dets)), (8, 1, 9))
+            self.assertGreater(float(numbers["leaf_area_pct"]), 4)          # 8 overlapping squares
+
+
 if __name__ == "__main__":
     unittest.main()
